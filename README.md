@@ -1,10 +1,10 @@
-# mm-mcp
+# my-moomoo
 
 MCP server for Moomoo data reads.
 
 ## Project summary
 
-`mm-mcp` exposes Moomoo market data, US options, and US account/order read data
+`my-moomoo` exposes Moomoo market data, US options, and US account/order read data
 as MCP tools.
 
 It is read-first: no order placement, cancellation, or modification. The goal is
@@ -17,11 +17,11 @@ The official Moomoo API skill is a broad SDK/script assistant. It covers direct
 Moomoo SDK usage, multi-market workflows, trading, crypto, option shorthand
 parsing, and OpenD setup.
 
-`mm-mcp` is narrower: a local MCP server that exposes Moomoo reads to AI agents.
+`my-moomoo` is narrower: a local MCP server that exposes Moomoo reads to AI agents.
 
 ### Overall comparison
 
-| Dimension | `mm-mcp` | Official Moomoo API skill |
+| Dimension | `my-moomoo` | Official Moomoo API skill |
 |---|---|---|
 | Primary interface | MCP tools | SDK/scripts plus prompt guidance |
 | Scope | Moomoo reads: market data, US options, US account/order reads | Broad Moomoo workflows, including trading and multi-market SDK use |
@@ -53,7 +53,7 @@ parsing, and OpenD setup.
 
 ### When to use each
 
-Use `mm-mcp` when you want a local MCP server for Moomoo market, US options, and
+Use `my-moomoo` when you want a local MCP server for Moomoo market, US options, and
 US account/order reads.
 
 Use the official Moomoo API skill when you need direct SDK guidance, broader
@@ -61,7 +61,7 @@ markets, trading actions, crypto, option shorthand parsing, or OpenD setup help.
 
 ### Tradeoffs
 
-`mm-mcp` is stronger for structured MCP reads, predictable responses,
+`my-moomoo` is stronger for structured MCP reads, predictable responses,
 resource-backed payloads, and safer defaults. It is weaker for broad market
 coverage, direct SDK education, trading, crypto, and natural-language option
 shorthand parsing.
@@ -84,7 +84,7 @@ python -m pip install -e .[dev]
 - `MM_MCP_BEARER_TOKEN` (optional) — Bearer token for MCP HTTP endpoint auth
 - `MM_MCP_MOUNT_PATH` (default: `/`) — base mount path for SSE app
 - `MM_MCP_PORT` (default: `8000`) — listen port for SSE/HTTP
-- `MM_MCP_SERVER_NAME` (default: `mm-mcp`)
+- `MM_MCP_SERVER_NAME` (default: `my-moomoo`)
 - `MM_MCP_SSE_PATH` (default: `/sse`) — SSE endpoint path
 - `MM_MCP_STATELESS_HTTP` (default: `true`) — disable Streamable HTTP session affinity so clients do not need to resend `Mcp-Session-Id`
 - `MM_MCP_STREAMABLE_HTTP_PATH` (default: `/mcp`) — Streamable HTTP endpoint path
@@ -97,7 +97,7 @@ python -m pip install -e .[dev]
 ### `.env` example
 
 ```
-MM_MCP_SERVER_NAME=my-server
+MM_MCP_SERVER_NAME=my-moomoo
 MM_MCP_LOG_LEVEL=DEBUG
 MM_MCP_MOOMOO_HOST=127.0.0.1
 MM_MCP_MOOMOO_PORT=11111
@@ -128,9 +128,9 @@ Runs over standard input and output — ideal for local CLI tools and
 process-based MCP hosts (e.g. VS Code or `mcp-cli`).
 
 ```bash
-mm-mcp
+my-moomoo
 # or explicitly:
-MM_MCP_TRANSPORT=stdio mm-mcp
+MM_MCP_TRANSPORT=stdio my-moomoo
 ```
 
 ### Adding a transport
@@ -156,7 +156,7 @@ MM_MCP_STATELESS_HTTP=false
 ## Run
 
 ```bash
-mm-mcp
+my-moomoo
 # or
 python -m mm_mcp
 ```
