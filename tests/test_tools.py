@@ -10,6 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mm_mcp.config import Settings
 from mm_mcp.serialization import dataframe_to_records, sdk_response_to_json
 from mm_mcp.server import create_server
+from mm_mcp.store import get, put
 from mm_mcp.symbols import normalize_symbol, normalize_symbols
 
 # ════════════════════════════════════════════════════════════════════
@@ -205,8 +206,8 @@ def server(fake_service):
     return create_server(settings=settings, service=fake_service)
 
 
-# 18 tools total: status + 17 market-data/account/POC tools
-EXPECTED_TOOL_COUNT = 18
+# 17 tools total: status + 16 market-data/account tools (7 resource-backed)
+EXPECTED_TOOL_COUNT = 17
 
 TOOL_NAMES = [
     "status",
@@ -216,7 +217,6 @@ TOOL_NAMES = [
     "get_historical_candles",
     "get_option_expirations",
     "get_option_chain",
-    "get_option_chain_poc",
     "get_option_volatility",
     "get_option_exercise_probability",
     "list_accounts",
@@ -276,20 +276,43 @@ class TestToolCalls:
         assert payload["ok"] is True
 
     def test_get_historical_candles_success(self, server) -> None:
-        payload = _call_tool(
-            server, "get_historical_candles", {"symbol": "AAPL", "ktype": "K_DAY"}
-        )
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_historical_candles",
+            {"symbol": "AAPL", "ktype": "K_DAY"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://historical-candles/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_option_expirations_success(self, server) -> None:
         payload = _call_tool(server, "get_option_expirations", {"underlying": "AAPL"})
         assert payload["ok"] is True
 
     def test_get_option_chain_success(self, server) -> None:
-        payload = _call_tool(
-            server, "get_option_chain", {"underlying": "AAPL", "option_type": "CALL"}
-        )
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_option_chain",
+            {"underlying": "AAPL", "option_type": "CALL"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://option-chain/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["data"]["underlying"] == "US.AAPL"
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_option_volatility_success(self, server) -> None:
         payload = _call_tool(
@@ -312,28 +335,89 @@ class TestToolCalls:
         assert payload["ok"] is True
 
     def test_get_positions_success(self, server) -> None:
-        payload = _call_tool(server, "get_positions", {"trd_env": "SIMULATE"})
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_positions",
+            {"trd_env": "SIMULATE"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://positions/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_open_orders_success(self, server) -> None:
-        payload = _call_tool(server, "get_open_orders", {"trd_env": "SIMULATE"})
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_open_orders",
+            {"trd_env": "SIMULATE"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://open-orders/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_order_fills_success(self, server) -> None:
-        payload = _call_tool(server, "get_order_fills", {"trd_env": "SIMULATE"})
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_order_fills",
+            {"trd_env": "SIMULATE"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://order-fills/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_historical_orders_success(self, server) -> None:
-        payload = _call_tool(
-            server, "get_historical_orders", {"trd_env": "SIMULATE", "start": "2024-01-01"}
-        )
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_historical_orders",
+            {"trd_env": "SIMULATE", "start": "2024-01-01"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://historical-orders/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_historical_fills_success(self, server) -> None:
-        payload = _call_tool(
-            server, "get_historical_fills", {"trd_env": "SIMULATE", "start": "2024-01-01"}
-        )
-        assert payload["ok"] is True
+        result = asyncio.run(server.call_tool(
+            "get_historical_fills",
+            {"trd_env": "SIMULATE", "start": "2024-01-01"},
+        ))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith("mm://historical-fills/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["error"] is None
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
 
     def test_get_buying_power_success(self, server) -> None:
         payload = _call_tool(
@@ -399,12 +483,12 @@ class TestInvalidEnumValues:
             ))
 
 
-class TestGetOptionChainPoc:
-    """Tests for the get_option_chain_poc tool (returns CallToolResult)."""
+class TestGetOptionChainResource:
+    """Tests for the resource-backed get_option_chain tool."""
 
     def test_success_no_filters(self, server) -> None:
         result = asyncio.run(server.call_tool(
-            "get_option_chain_poc",
+            "get_option_chain",
             {"underlying": "AAPL"},
         ))
         assert result.isError is False
@@ -422,13 +506,13 @@ class TestGetOptionChainPoc:
         assert result.content[1].type == "resource_link"
         rl = result.content[1]
         assert str(rl.uri).startswith("mm://option-chain/")
-        assert rl.name == "option_chain_result"
+        assert rl.name == "option-chain_result"
         assert rl.mimeType == "text/csv"
         assert rl.size > 0
 
     def test_invalid_symbol(self, server) -> None:
         result = asyncio.run(server.call_tool(
-            "get_option_chain_poc",
+            "get_option_chain",
             {"underlying": "HK.0001"},
         ))
         assert result.isError is True
@@ -442,35 +526,191 @@ class TestGetOptionChainPoc:
         assert len(result.content) == 1
         assert result.content[0].type == "text"
 
-    def test_invalid_option_type(self, server) -> None:
-        with pytest.raises(ToolError, match="option_type"):
-            asyncio.run(server.call_tool(
-                "get_option_chain_poc",
-                {"underlying": "AAPL", "option_type": "BAD"},
+
+class TestStore:
+    """Tests for the generic store's get/put lifecycle."""
+
+    def test_put_and_get_returns_stored_result(self) -> None:
+        metadata, csv_text = put(
+            rows=[{"code": "US.AAPL", "price": 150.0}],
+            resource_prefix="option-chain",
+            underlying="US.AAPL",
+            option_type="CALL",
+            option_cond_type=None,
+        )
+        stored = get(metadata["result_id"], resource_prefix="option-chain")
+        assert stored is not None
+        assert stored.csv_text == csv_text
+        assert stored.metadata["underlying"] == "US.AAPL"
+        assert stored.row_count == 1
+
+    def test_get_nonexistent_id_returns_none(self) -> None:
+        assert get("nonexistent-result-id", resource_prefix="test") is None
+
+    def test_get_expired_result_returns_none(self) -> None:
+        import time
+
+        metadata, _ = put(
+            rows=[{"code": "US.AAPL", "price": 150.0}],
+            resource_prefix="option-chain",
+            underlying="US.AAPL",
+            option_type="CALL",
+            option_cond_type=None,
+        )
+        # Force expiry by setting the stored result's expires_at to the past
+        from mm_mcp.store import _store
+
+        result_id = metadata["result_id"]
+        prefix = metadata["resource_prefix"]
+        store_key = f"{prefix}:{result_id}"
+        stored = _store[store_key]
+        stored.expires_at = time.time() - 1
+        assert get(result_id, resource_prefix=prefix) is None
+        # Verify it was also removed from the store
+        assert store_key not in _store
+
+    def test_read_resource_success(self, server) -> None:
+        metadata, csv_text = put(
+            rows=[{"code": "US.AAPL", "price": 150.0}],
+            resource_prefix="option-chain",
+            underlying="US.AAPL",
+            option_type="CALL",
+            option_cond_type=None,
+        )
+        contents = asyncio.run(server.read_resource(metadata["resource_uri"]))
+        assert len(contents) == 1
+        assert contents[0].content == csv_text
+        assert contents[0].mime_type == "text/csv"
+
+    def test_read_resource_missing_raises_error(self, server) -> None:
+        with pytest.raises(ValueError, match="not found or expired"):
+            asyncio.run(server.read_resource("mm://option-chain/nonexistent"))
+
+    def test_read_resource_wrong_prefix_raises_error(self, server) -> None:
+        """Cross-prefix read: result stored under one prefix cannot be read via another."""
+        metadata, _ = put(
+            rows=[{"code": "US.AAPL", "price": 150.0}],
+            resource_prefix="option-chain",
+        )
+        # Construct a URI with a different prefix (positions instead of option-chain)
+        result_id = metadata["result_id"]
+        wrong_uri = f"mm://positions/{result_id}"
+        with pytest.raises(ValueError, match="not found or expired"):
+            asyncio.run(server.read_resource(wrong_uri))
+
+    def test_empty_data_store_result(self, server, fake_service, monkeypatch) -> None:
+        """_store_result handles empty data array correctly."""
+        with monkeypatch.context() as m:
+            m.setattr(
+                fake_service, 'get_positions',
+                lambda *a, **kw: {"ok": True, "data": [], "error": None},
+            )
+            result = asyncio.run(server.call_tool("get_positions", {"trd_env": "SIMULATE"}))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["row_count"] == 0
+        assert sc["data"]["columns"] == []
+        assert sc["data"]["resource_uri"].startswith("mm://positions/")
+
+    def test_put_ttl_purge(self) -> None:
+        """put() purges expired entries before inserting a new one."""
+        import time  # local import to avoid circular issues
+
+        from mm_mcp.store import _store
+
+        # Insert a result with a forced past expiry
+        metadata1, _ = put(rows=[{"code": "US.AAPL"}], resource_prefix="test")
+        result_id1 = metadata1["result_id"]
+        store_key1 = f"test:{result_id1}"
+        _store[store_key1].expires_at = time.time() - 1  # force expired
+
+        # Insert a new result — should purge the expired one
+        metadata2, _ = put(rows=[{"code": "US.MSFT"}], resource_prefix="test")
+
+        assert store_key1 not in _store, "Expired entry was not purged"
+
+        # Cleanup this test's entries
+        store_key2 = f"test:{metadata2['result_id']}"
+        if store_key2 in _store:
+            del _store[store_key2]
+
+    def test_put_empty_rows(self) -> None:
+        """put() handles empty rows list gracefully."""
+        metadata, csv_text = put(rows=[], resource_prefix="test")
+        assert metadata["row_count"] == 0
+        assert csv_text == ""
+        assert metadata["columns"] == []
+        assert metadata["result_id"] is not None
+        assert metadata["format"] == "csv"
+
+    def test_get_historical_candles_paginated(self, server, fake_service, monkeypatch) -> None:
+        """When has_more=True, structuredContent includes has_more."""
+        rows = [{"code": "US.AAPL", "time": f"2024-01-{d:02d}", "close": 150.0} for d in range(1, 11)]
+
+        def paginated_response(symbol, **kwargs):
+            return {
+                "ok": True,
+                "data": rows,
+                "meta": {"has_more": True, "next_key": "some_key"},
+            }
+
+        with monkeypatch.context() as m:
+            m.setattr(fake_service, "get_historical_candles", paginated_response)
+            result = asyncio.run(server.call_tool(
+                "get_historical_candles",
+                {"symbol": "AAPL", "ktype": "K_1M", "limit": 10},
             ))
 
-    def test_invalid_option_cond_type(self, server) -> None:
-        with pytest.raises(ToolError, match="option_cond_type"):
-            asyncio.run(server.call_tool(
-                "get_option_chain_poc",
-                {"underlying": "AAPL", "option_cond_type": "BAD"},
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["has_more"] is True
+        assert sc["data"]["next_key"] == "some_key"
+        assert sc["data"]["row_count"] == 10
+        assert sc["data"]["resource_uri"].startswith("mm://historical-candles/")
+
+    def test_get_historical_candles_no_pagination(self, server, fake_service, monkeypatch) -> None:
+        """When meta is absent or has_more=False, has_more is False."""
+        rows = [{"code": "US.AAPL", "time": "2024-01-01", "close": 150.0}]
+
+        def no_pagination(symbol, **kwargs):
+            return {
+                "ok": True,
+                "data": rows,
+                # no meta at all
+            }
+
+        with monkeypatch.context() as m:
+            m.setattr(fake_service, "get_historical_candles", no_pagination)
+            result = asyncio.run(server.call_tool(
+                "get_historical_candles",
+                {"symbol": "AAPL", "ktype": "K_DAY"},
             ))
+
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["has_more"] is False
+        assert "next_key" not in sc["data"]
 
 
 def _call_tool(server, tool_name: str, arguments: dict):
     result = asyncio.run(server.call_tool(tool_name, arguments))
-    # FastMCP returns a list of TextContent objects
     import json
 
-    for content_list_item in result:
-        if hasattr(content_list_item, "text"):
-            return json.loads(content_list_item.text)
-        # fallback for different response shape
-    # Direct parse from result
-    text = getattr(result[0][0], "text", str(result))
-    if isinstance(text, str):
-        try:
-            return json.loads(text)
-        except (json.JSONDecodeError, TypeError):
-            pass
+    if hasattr(result, "content"):
+        # CallToolResult — iterate over its .content list
+        for item in result.content:
+            if hasattr(item, "text"):
+                return json.loads(item.text)
+    else:
+        # tuple (list[TextContent], isError) — result[0] is the content list
+        if result and isinstance(result[0], (list, tuple)):
+            for item in result[0]:
+                if hasattr(item, "text"):
+                    return json.loads(item.text)
     return {"ok": False, "error": {"code": "PARSE_ERROR", "message": str(result)}}

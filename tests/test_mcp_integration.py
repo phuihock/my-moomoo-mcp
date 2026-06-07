@@ -7,7 +7,6 @@ via FastMCP's ``call_tool`` and ``list_tools`` APIs.
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import ClassVar
 
 import pytest
@@ -112,7 +111,6 @@ TOOL_NAMES = [
     "get_historical_candles",
     "get_option_expirations",
     "get_option_chain",
-    "get_option_chain_poc",
     "get_option_volatility",
     "get_option_exercise_probability",
     "list_accounts",
@@ -134,12 +132,12 @@ def _nullable_enum(schema: dict) -> list:
 
 
 class TestListTools:
-    def test_list_tools_returns_all_18(self, server) -> None:
+    def test_list_tools_returns_all_17(self, server) -> None:
         tools = asyncio.run(server.list_tools())
         names = {t.name for t in tools}
         for expected in TOOL_NAMES:
             assert expected in names, f"Missing tool: {expected}"
-        assert len(tools) == 18
+        assert len(tools) == 17
 
     def test_each_tool_schema_validates_expected_inputs(self, server) -> None:
         tools = asyncio.run(server.list_tools())
@@ -236,8 +234,8 @@ class TestSdkErrorMapping:
         assert payload["error"]["code"] == "MOOMOO_OPEND_UNREACHABLE"
 
 
-class TestGetOptionChainPoc:
-    """Tests for the get_option_chain_poc tool (returns CallToolResult)."""
+class TestGetOptionChainResource:
+    """Tests for the resource-backed get_option_chain tool."""
 
     def test_success(self, server, mock_service) -> None:
         expected_data = [
@@ -250,7 +248,7 @@ class TestGetOptionChainPoc:
         }
 
         result = asyncio.run(server.call_tool(
-            "get_option_chain_poc",
+            "get_option_chain",
             {"underlying": "AAPL", "option_type": "CALL"},
         ))
         assert result.isError is False
@@ -272,7 +270,7 @@ class TestGetOptionChainPoc:
         assert result.content[1].type == "resource_link"
         rl = result.content[1]
         assert str(rl.uri).startswith("mm://option-chain/")
-        assert rl.name == "option_chain_result"
+        assert rl.name == "option-chain_result"
         assert rl.mimeType == "text/csv"
         assert rl.size > 0
 
@@ -284,7 +282,7 @@ class TestGetOptionChainPoc:
         }
 
         result = asyncio.run(server.call_tool(
-            "get_option_chain_poc",
+            "get_option_chain",
             {"underlying": "AAPL"},
         ))
         assert result.isError is True
@@ -301,7 +299,7 @@ class TestGetOptionChainPoc:
 
     def test_invalid_symbol(self, server) -> None:
         result = asyncio.run(server.call_tool(
-            "get_option_chain_poc",
+            "get_option_chain",
             {"underlying": "HK.0001"},
         ))
         assert result.isError is True
@@ -309,6 +307,99 @@ class TestGetOptionChainPoc:
         sc = result.structuredContent
         assert sc["ok"] is False
         assert sc["error"]["code"] == "INVALID_ARGUMENT"
+
+
+class TestHeavyToolResourceResults:
+    """Verify that all 6 newly-converted heavy endpoints return resource-backed results."""
+
+    @pytest.mark.parametrize("tool_name,service_key,args,resource_prefix", [
+        (
+            "get_historical_candles", "get_historical_candles",
+            {"symbol": "AAPL", "ktype": "K_DAY"},
+            "historical-candles",
+        ),
+        (
+            "get_positions", "get_positions",
+            {"trd_env": "SIMULATE"},
+            "positions",
+        ),
+        (
+            "get_open_orders", "get_open_orders",
+            {"trd_env": "SIMULATE"},
+            "open-orders",
+        ),
+        (
+            "get_order_fills", "get_order_fills",
+            {"trd_env": "SIMULATE"},
+            "order-fills",
+        ),
+        (
+            "get_historical_orders", "get_historical_orders",
+            {"trd_env": "SIMULATE", "start": "2024-01-01"},
+            "historical-orders",
+        ),
+        (
+            "get_historical_fills", "get_historical_fills",
+            {"trd_env": "SIMULATE", "start": "2024-01-01"},
+            "historical-fills",
+        ),
+    ])
+    def test_resource_result(
+        self, server, mock_service, tool_name, service_key, args, resource_prefix,
+    ) -> None:
+        expected_data = [{"code": "US.AAPL", "value": 100.0}]
+        mock_service.return_values[service_key] = {
+            "ok": True,
+            "data": expected_data,
+            "error": None,
+        }
+
+        result = asyncio.run(server.call_tool(tool_name, args))
+        assert result.isError is False
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is True
+        assert sc["data"]["resource_uri"].startswith(f"mm://{resource_prefix}/")
+        assert sc["data"]["format"] == "csv"
+        assert sc["data"]["row_count"] == 1
+        assert sc["data"]["columns"] == ["code", "value"]
+        assert sc["error"] is None
+        assert sc["isError"] is False
+        # Check content has text + resource_link
+        assert len(result.content) == 2
+        assert result.content[0].type == "text"
+        assert result.content[1].type == "resource_link"
+        rl = result.content[1]
+        assert str(rl.uri).startswith(f"mm://{resource_prefix}/")
+        assert rl.mimeType == "text/csv"
+        assert rl.size > 0
+
+    @pytest.mark.parametrize("tool_name,service_key,args", [
+        ("get_historical_candles", "get_historical_candles", {"symbol": "AAPL"}),
+        ("get_positions", "get_positions", {"trd_env": "SIMULATE"}),
+        ("get_open_orders", "get_open_orders", {"trd_env": "SIMULATE"}),
+        ("get_order_fills", "get_order_fills", {"trd_env": "SIMULATE"}),
+        ("get_historical_orders", "get_historical_orders", {"trd_env": "SIMULATE"}),
+        ("get_historical_fills", "get_historical_fills", {"trd_env": "SIMULATE"}),
+    ])
+    def test_sdk_error(self, server, mock_service, tool_name, service_key, args) -> None:
+        mock_service.return_values[service_key] = {
+            "ok": False,
+            "data": None,
+            "error": {"code": "MOOMOO_OPEND_UNREACHABLE", "message": "Connection refused"},
+        }
+
+        result = asyncio.run(server.call_tool(tool_name, args))
+        assert result.isError is True
+        assert result.structuredContent is not None
+        sc = result.structuredContent
+        assert sc["ok"] is False
+        assert sc["data"] is None
+        assert sc["error"]["code"] == "MOOMOO_OPEND_UNREACHABLE"
+        assert sc["isError"] is True
+        # On error, only TextContent should be present
+        assert len(result.content) == 1
+        assert result.content[0].type == "text"
 
 
 class TestInvalidInputs:
@@ -383,7 +474,7 @@ class TestToolDescriptionsContainHints:
         light_tools = [
             "get_order_book",
             "get_option_expirations",
-            "get_option_chain_poc",
+            "get_option_exercise_probability",
             "list_accounts",
             "status",
             "get_buying_power",
@@ -398,15 +489,54 @@ class TestToolDescriptionsContainHints:
                 )
 
 
+class TestResourceBackedToolDescriptions:
+    """Verify resource-backed tools mention 'Resource-backed' in their descriptions."""
+
+    RESOURCE_BACKED_TOOLS: ClassVar[set[str]] = {
+        "get_historical_candles",
+        "get_option_chain",
+        "get_positions",
+        "get_open_orders",
+        "get_order_fills",
+        "get_historical_orders",
+        "get_historical_fills",
+    }
+
+    def test_resource_backed_tools_mention_resource_backed(self, server) -> None:
+        tools = asyncio.run(server.list_tools())
+        tool_map = {t.name: t for t in tools}
+        for name in self.RESOURCE_BACKED_TOOLS:
+            desc = tool_map[name].description
+            assert "Resource-backed" in desc, (
+                f"Expected resource-backed tool '{name}' to contain "
+                f"'Resource-backed' in description, got: {desc!r}"
+            )
+
+    def test_non_resource_backed_tools_do_not_mention_resource_backed(self, server) -> None:
+        tools = asyncio.run(server.list_tools())
+        tool_map = {t.name: t for t in tools}
+        non_resource = set(tool_map) - self.RESOURCE_BACKED_TOOLS
+        for name in non_resource:
+            desc = tool_map[name].description
+            assert "Resource-backed" not in desc, (
+                f"Non-resource-backed tool '{name}' unexpectedly "
+                f"contains 'Resource-backed': {desc!r}"
+            )
+
+
 def _call_tool(server, tool_name: str, arguments: dict) -> dict:
     result = asyncio.run(server.call_tool(tool_name, arguments))
-    # Try to extract text from TextContent
-    for item in result:
-        if hasattr(item, "text"):
-            return json.loads(item.text)
-    # If it's a list of tuples (old API)
-    if result and isinstance(result[0], (list, tuple)):
-        for item in result[0]:
+    import json
+
+    if hasattr(result, "content"):
+        # CallToolResult — iterate over its .content list
+        for item in result.content:
             if hasattr(item, "text"):
                 return json.loads(item.text)
+    else:
+        # tuple (list[TextContent], isError) — result[0] is the content list
+        if result and isinstance(result[0], (list, tuple)):
+            for item in result[0]:
+                if hasattr(item, "text"):
+                    return json.loads(item.text)
     return {"ok": False, "error": {"code": "PARSE_ERROR", "message": str(result)}}

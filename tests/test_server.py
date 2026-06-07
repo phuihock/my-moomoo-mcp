@@ -43,7 +43,7 @@ async def _run_lifespan(server) -> None:
 # ════════════════════════════════════════════════════════════════════
 
 
-def test_create_server_registers_18_tools() -> None:
+def test_create_server_registers_17_tools() -> None:
     settings = Settings(
         server_name="demo",
         transport="stdio",
@@ -52,7 +52,7 @@ def test_create_server_registers_18_tools() -> None:
     service = FakeMoomooService()
     server = create_server(settings=settings, service=service)
     tools = asyncio.run(server.list_tools())
-    assert len(tools) == 18
+    assert len(tools) == 17
 
 
 def test_create_server_passes_host_port_paths_to_fastmcp(monkeypatch) -> None:

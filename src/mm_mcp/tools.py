@@ -6,8 +6,7 @@ appropriate, and returns a standardised JSON response ``{ok, data, error}``.
 
 from __future__ import annotations
 
-import csv
-import io
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from mcp.types import CallToolResult, ResourceLink, TextContent
@@ -15,7 +14,7 @@ from pydantic import Field
 
 from mm_mcp.config import Settings
 from mm_mcp.moomoo_service import MoomooService
-from mm_mcp.option_chain_store import put
+from mm_mcp.store import RESERVED_PUT_KEYS, put
 from mm_mcp.symbols import normalize_symbol, normalize_symbols
 
 # ── Enum type aliases ────────────────────────────────────────────
@@ -56,8 +55,8 @@ OptionalAccountId = Annotated[
 ]
 
 
-def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None:  # noqa: C901  # 18 decorator blocks, zero branching logic
-    """Register all 18 MCP tools on the provided FastMCP instance."""
+def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None:  # noqa: C901  # 17 decorator blocks, zero branching logic
+    """Register all 17 MCP tools on the provided FastMCP instance."""
 
     # ── status ──────────────────────────────────────────────────────
 
@@ -183,6 +182,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "time ranges; (b) supply explicit start/end to bound the range; "
         "(c) set a conservative limit. Items in data[] contain: time_key, "
         "open, close, high, low, volume, turnover. "
+        "Resource-backed — stores result as CSV, returns resource link. "
         "Use a code tool to process candle arrays — iterating over "
         "thousands of rows in-context is inefficient.",
     )
@@ -233,10 +233,10 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
             ),
         ] = None,
         adjusted: RehabType | None = None,
-    ) -> dict[str, Any]:
+    ) -> CallToolResult:
         try:
             code = normalize_symbol(symbol)
-            return service.get_historical_candles(
+            raw = service.get_historical_candles(
                 symbol=code,
                 ktype=ktype,
                 start=start,
@@ -245,7 +245,21 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
                 adjusted=adjusted,
             )
         except Exception as exc:
-            return _exception_response(exc)
+            return _exception_to_resource_result(exc)
+
+        # Note: get_historical_candles may return paginated responses with
+        # a ``meta`` field (has_more, next_key). has_more tells the caller
+        # whether additional pages exist; next_key (when non-null) is the
+        # cursor to resume fetching via request_history_kline.
+        meta = raw.get("meta", {})
+        has_more = meta.get("has_more", False)
+        next_key = meta.get("next_key")
+        result = _store_result(raw, resource_prefix="historical-candles", symbol=code, ktype=ktype)
+        if result.structuredContent and result.structuredContent.get("ok"):
+            result.structuredContent["data"]["has_more"] = has_more
+            if next_key is not None:
+                result.structuredContent["data"]["next_key"] = next_key
+        return result
 
     # ── Options ─────────────────────────────────────────────────────
 
@@ -276,6 +290,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "(c) restrict via start/end expiration dates; "
         "(d) use the filters dict to prune by Greeks/OI/vol thresholds "
         "(e.g. delta_min, delta_max, open_interest_min). "
+        "Resource-backed — stores result as CSV, returns resource link. "
         "Items in data[] contain: code, name, option_type, strike_price, "
         "strike_time, stock_owner, lot_size, stock_type, "
         "expiration_cycle, option_standard_type. "
@@ -283,55 +298,6 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "the full chain in context.",
     )
     def get_option_chain(
-        underlying: Annotated[
-            str,
-            Field(description="Stock symbol (e.g., AAPL) or market-prefixed code (e.g., US.AAPL)."),
-        ],
-        start: Annotated[
-            str | None, Field(description="Date in YYYY-MM-DD format.", min_length=1)
-        ] = None,
-        end: Annotated[
-            str | None, Field(description="Date in YYYY-MM-DD format.", min_length=1)
-        ] = None,
-        option_type: OptionTypeChoice | None = None,
-        option_cond_type: OptionCondTypeChoice | None = None,
-        filters: Annotated[
-            dict | None,
-            Field(
-                description=(
-                    "Optional filter dict with per-field min/max on: "
-                    "implied_volatility, delta, gamma, vega, theta, rho, "
-                    "open_interest, vol."
-                )
-            ),
-        ] = None,
-    ) -> dict[str, Any]:
-        try:
-            code = normalize_symbol(underlying)
-            return service.get_option_chain(
-                underlying=code,
-                start=start,
-                end=end,
-                option_type=option_type,
-                option_cond_type=option_cond_type,
-                data_filter=filters,
-            )
-        except Exception as exc:
-            return _exception_response(exc)
-
-    # ── Option chain POC (CSV store + resource-link) ──────────────
-
-    @mcp.tool(
-        name="get_option_chain_poc",
-        description="POC: Get option chain and store results as CSV. "
-        "Returns a resource link to retrieve CSV data. "
-        "Same parameters as get_option_chain, but stores results "
-        "in an in-memory store for retrieval via the resource link. "
-        "Items in data[] contain: code, name, option_type, strike_price, "
-        "strike_time, stock_owner, lot_size, stock_type, "
-        "expiration_cycle, option_standard_type.",
-    )
-    def get_option_chain_poc(
         underlying: Annotated[
             str,
             Field(description="Stock symbol (e.g., AAPL) or market-prefixed code (e.g., US.AAPL)."),
@@ -366,71 +332,14 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
                 data_filter=filters,
             )
         except Exception as exc:
-            return _poc_error_result(exc)
+            return _exception_to_resource_result(exc)
 
-        if not raw.get("ok"):
-            err = raw.get("error", {})
-            structured = {
-                "ok": False,
-                "data": None,
-                "error": {
-                    "code": err.get("code", "UNKNOWN"),
-                    "message": err.get("message", str(raw)),
-                },
-                "isError": True,
-            }
-            return CallToolResult(
-                content=[TextContent(type="text", text="Option chain request failed.")],
-                structuredContent=structured,
-                isError=True,
-            )
-
-        rows = raw.get("data", [])
-        metadata = put(
-            rows=rows,
+        return _store_result(
+            raw,
+            resource_prefix="option-chain",
             underlying=code,
             option_type=option_type,
             option_cond_type=option_cond_type,
-        )
-
-        summary = (
-            f"Stored {metadata['row_count']} option chain rows for {code} "
-            f"as CSV (result_id={metadata['result_id']}). "
-            f"Expires at {metadata['expires_at']:.0f}."
-        )
-        csv_text = _build_csv_text(rows)
-        byte_count = len(csv_text.encode("utf-8"))
-
-        structured = {
-            "ok": True,
-            "data": {
-                "resource_uri": metadata["resource_uri"],
-                "format": metadata["format"],
-                "row_count": metadata["row_count"],
-                "columns": metadata["columns"],
-                "expires_at": metadata["expires_at"],
-                "underlying": metadata["underlying"],
-                "option_type": metadata["option_type"],
-                "option_cond_type": metadata["option_cond_type"],
-            },
-            "error": None,
-            "isError": False,
-        }
-
-        return CallToolResult(
-            content=[
-                TextContent(type="text", text=summary),
-                ResourceLink(
-                    type="resource_link",
-                    uri=f"mm://option-chain/{metadata['result_id']}",
-                    name="option_chain_result",
-                    title="Option chain result",
-                    mimeType="text/csv",
-                    size=byte_count,
-                ),
-            ],
-            structuredContent=structured,
-            isError=False,
         )
 
     @mcp.tool(
@@ -514,6 +423,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "Each item in data[] contains: code, stock_name, qty, "
         "can_sell_qty, market_val, cost_price, cost_price_valid, "
         "pl_ratio, pl_val, today_buy_qty. "
+        "Resource-backed — stores result as CSV, returns resource link. "
         "Use a code tool to extract/summarise positions — the array "
         "can be long for active accounts.",
     )
@@ -524,11 +434,12 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
             str | None,
             Field(description="Stock symbol (e.g., AAPL) or market-prefixed code (e.g., US.AAPL)."),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> CallToolResult:
         try:
-            return service.get_positions(trd_env=trd_env, acc_id=acc_id, symbol=symbol)
+            raw = service.get_positions(trd_env=trd_env, acc_id=acc_id, symbol=symbol)
         except Exception as exc:
-            return _exception_response(exc)
+            return _exception_to_resource_result(exc)
+        return _store_result(raw, resource_prefix="positions", trd_env=trd_env, symbol=symbol)
 
     @mcp.tool(
         name="get_open_orders",
@@ -538,6 +449,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "first. Items in data[] contain: order_id, code, stock_name, "
         "dealt_qty, qty, order_status, order_type, price, create_time, "
         "updated_time, trd_side. "
+        "Resource-backed — stores result as CSV, returns resource link. "
         "Use a code tool to filter/review orders — parsing the full "
         "array manually is error-prone and consumes context.",
     )
@@ -548,11 +460,12 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
             str | None,
             Field(description="Stock symbol (e.g., AAPL) or market-prefixed code (e.g., US.AAPL)."),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> CallToolResult:
         try:
-            return service.get_open_orders(trd_env=trd_env, acc_id=acc_id, symbol=symbol)
+            raw = service.get_open_orders(trd_env=trd_env, acc_id=acc_id, symbol=symbol)
         except Exception as exc:
-            return _exception_response(exc)
+            return _exception_to_resource_result(exc)
+        return _store_result(raw, resource_prefix="open-orders", trd_env=trd_env, symbol=symbol)
 
     @mcp.tool(
         name="get_order_fills",
@@ -561,6 +474,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "(b) using trd_env='SIMULATE' first. "
         "Each item in data[] contains fields like: deal_id, order_id, code, stock_name, qty, "
         "price, create_time, trd_side, status. "
+        "Resource-backed — stores result as CSV, returns resource link. "
         "Use a code tool to process the fills — the raw array "
         "can be verbose when many trades occur.",
     )
@@ -571,11 +485,12 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
             str | None,
             Field(description="Stock symbol (e.g., AAPL) or market-prefixed code (e.g., US.AAPL)."),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> CallToolResult:
         try:
-            return service.get_order_fills(trd_env=trd_env, acc_id=acc_id, symbol=symbol)
+            raw = service.get_order_fills(trd_env=trd_env, acc_id=acc_id, symbol=symbol)
         except Exception as exc:
-            return _exception_response(exc)
+            return _exception_to_resource_result(exc)
+        return _store_result(raw, resource_prefix="order-fills", trd_env=trd_env, symbol=symbol)
 
     @mcp.tool(
         name="get_historical_orders",
@@ -584,6 +499,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         "(e.g. a single week); (b) filter by symbol; (c) use trd_env='SIMULATE' first. "
         "Each item in data[] contains fields like: order_id, code, stock_name, dealt_qty, qty, "
         "order_status, order_type, price, create_time, updated_time, trd_side. "
+        "Resource-backed — stores result as CSV, returns resource link. "
         "Use a code tool to filter/aggregate — don't pull the full "
         "list into context.",
     )
@@ -600,13 +516,17 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         end: Annotated[
             str | None, Field(description="Date in YYYY-MM-DD format.", min_length=1)
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> CallToolResult:
         try:
-            return service.get_historical_orders(
+            raw = service.get_historical_orders(
                 trd_env=trd_env, acc_id=acc_id, symbol=symbol, start=start, end=end
             )
         except Exception as exc:
-            return _exception_response(exc)
+            return _exception_to_resource_result(exc)
+        return _store_result(
+            raw, resource_prefix="historical-orders",
+            trd_env=trd_env, symbol=symbol, start=start, end=end,
+        )
 
     @mcp.tool(
         name="get_historical_fills",
@@ -616,6 +536,7 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
             "(e.g. a single week); (b) filter by symbol; (c) use trd_env='SIMULATE' first. "
             "Each item in data[] contains fields like: deal_id, order_id, code, stock_name, qty, "
             "price, create_time, trd_side, status. "
+            "Resource-backed — stores result as CSV, returns resource link. "
             "Use a code tool to summarise fills — the raw list is too "
             "large to inspect directly in context."
         ),
@@ -633,13 +554,17 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
         end: Annotated[
             str | None, Field(description="Date in YYYY-MM-DD format.", min_length=1)
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> CallToolResult:
         try:
-            return service.get_historical_fills(
+            raw = service.get_historical_fills(
                 trd_env=trd_env, acc_id=acc_id, symbol=symbol, start=start, end=end
             )
         except Exception as exc:
-            return _exception_response(exc)
+            return _exception_to_resource_result(exc)
+        return _store_result(
+            raw, resource_prefix="historical-fills",
+            trd_env=trd_env, symbol=symbol, start=start, end=end,
+        )
 
     @mcp.tool(
         name="get_buying_power",
@@ -674,46 +599,102 @@ def register_tools(mcp: Any, service: MoomooService, settings: Settings) -> None
 
 # ── Response helpers ────────────────────────────────────────────────
 
+# Imported from store.py — single source of truth for keys reserved
+# in **extra_meta to prevent collision with store-generated metadata.
+# See mm_mcp.store.RESERVED_PUT_KEYS.
+_RESERVED_META_KEYS = RESERVED_PUT_KEYS
+
+
+def _classify_error(exc: Exception) -> str:
+    """Classify an exception into a standard error code string."""
+    msg_lower = str(exc).lower()
+    if "connect" in msg_lower or "refused" in msg_lower or "unreachable" in msg_lower:
+        return "MOOMOO_OPEND_UNREACHABLE"
+    if isinstance(exc, ValueError):
+        return "INVALID_ARGUMENT"
+    return "MOOMOO_REQUEST_FAILED"
+
 
 def _error(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "data": None, "error": {"code": code, "message": message}}
 
 
 def _exception_response(exc: Exception) -> dict[str, Any]:
-    msg_lower = str(exc).lower()
-    if "connect" in msg_lower or "refused" in msg_lower or "unreachable" in msg_lower:
-        error_code = "MOOMOO_OPEND_UNREACHABLE"
-    elif isinstance(exc, ValueError):
-        error_code = "INVALID_ARGUMENT"
-    else:
-        error_code = "MOOMOO_REQUEST_FAILED"
+    error_code = _classify_error(exc)
     return {"ok": False, "data": None, "error": {"code": error_code, "message": str(exc)}}
 
 
-# ── POC helpers ─────────────────────────────────────────────────────
+def _store_result(raw: dict, resource_prefix: str, **extra_meta: Any) -> CallToolResult:
+    """Convert a raw service response dict into a resource-backed CallToolResult.
+
+    On success, stores rows as CSV, returns TextContent + ResourceLink + structuredContent.
+    On failure, returns an error CallToolResult with isError=True.
+    """
+    if not raw.get("ok"):
+        err = raw.get("error", {})
+        structured = {
+            "ok": False, "data": None,
+            "error": {"code": err.get("code", "UNKNOWN"), "message": err.get("message", str(raw))},
+            "isError": True,
+        }
+        return CallToolResult(
+            content=[TextContent(type="text", text="Request failed.")],
+            structuredContent=structured, isError=True,
+        )
+
+    rows = raw.get("data", [])
+    metadata, csv_text = put(rows=rows, resource_prefix=resource_prefix, **extra_meta)
+
+    expires_iso = datetime.fromtimestamp(metadata["expires_at"]).isoformat()
+    byte_count = len(csv_text.encode("utf-8"))
+
+    summary = (
+        f"Stored {metadata['row_count']} rows "
+        f"as CSV (result_id={metadata['result_id']}). "
+        f"Expires at {expires_iso}."
+    )
+
+    structured = {
+        "ok": True,
+        "data": {
+            "resource_uri": metadata["resource_uri"],
+            "format": metadata["format"],
+            "row_count": metadata["row_count"],
+            "columns": metadata["columns"],
+            "expires_at": expires_iso,
+        },
+        "error": None,
+        "isError": False,
+    }
+    # Merge any extra_meta into structured data, guarding reserved keys
+    # Check extra_meta against both store-reserved keys and result_id
+    # (which is generated by put(), not passed via extra_meta).
+    forbidden = _RESERVED_META_KEYS | {"result_id"}
+    for k, v in extra_meta.items():
+        if k in forbidden:
+            raise ValueError(f"Cannot overwrite reserved meta key: {k!r}")
+        structured["data"][k] = v
+
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=summary),
+            ResourceLink(
+                type="resource_link",
+                uri=metadata["resource_uri"],
+                name=f"{resource_prefix}_result",
+                title=f"{resource_prefix} result",
+                mimeType="text/csv",
+                size=byte_count,
+            ),
+        ],
+        structuredContent=structured,
+        isError=False,
+    )
 
 
-def _build_csv_text(rows: list[dict[str, Any]]) -> str:
-    """Convert a list of dicts to CSV text."""
-    if not rows:
-        return ""
-    fieldnames = list(rows[0].keys())
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=fieldnames)
-    writer.writeheader()
-    writer.writerows(rows)
-    return buf.getvalue()
-
-
-def _poc_error_result(exc: Exception) -> CallToolResult:
+def _exception_to_resource_result(exc: Exception) -> CallToolResult:
     """Build an error CallToolResult from an exception."""
-    msg_lower = str(exc).lower()
-    if "connect" in msg_lower or "refused" in msg_lower or "unreachable" in msg_lower:
-        error_code = "MOOMOO_OPEND_UNREACHABLE"
-    elif isinstance(exc, ValueError):
-        error_code = "INVALID_ARGUMENT"
-    else:
-        error_code = "MOOMOO_REQUEST_FAILED"
+    error_code = _classify_error(exc)
     structured = {
         "ok": False,
         "data": None,

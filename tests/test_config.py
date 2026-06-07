@@ -201,8 +201,29 @@ def test_load_settings_explicit_env_bypasses_dotenv(monkeypatch: pytest.MonkeyPa
     bootstrap.assert_not_called()
 
 
+def test_load_settings_rejects_missing_bearer_token_for_sse() -> None:
+    with pytest.raises(ValueError, match="MM_MCP_BEARER_TOKEN is required when transport is 'sse'"):
+        load_settings({"MM_MCP_TRANSPORT": "sse"})
+
+
+def test_load_settings_rejects_missing_bearer_token_for_streamable_http() -> None:
+    with pytest.raises(
+        ValueError,
+        match=("MM_MCP_BEARER_TOKEN is required when transport is "
+               "'streamable-http'"),
+    ):
+        load_settings({"MM_MCP_TRANSPORT": "streamable-http"})
+
+
+def test_load_settings_allows_missing_bearer_token_for_stdio() -> None:
+    settings = load_settings({"MM_MCP_TRANSPORT": "stdio"})
+    assert settings.bearer_token is None
+
+
 def test_missing_python_dotenv_does_not_break_startup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "dotenv", None)
+    monkeypatch.setenv("MM_MCP_TRANSPORT", "stdio")
+    monkeypatch.delenv("MM_MCP_BEARER_TOKEN", raising=False)
 
     with pytest.warns(UserWarning, match="python-dotenv is not installed"):
         settings = load_settings()
@@ -214,6 +235,8 @@ def test_missing_python_dotenv_does_not_break_startup(monkeypatch: pytest.Monkey
 
 def test_missing_dotenv_retry_after_install(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "dotenv", None)
+    monkeypatch.setenv("MM_MCP_TRANSPORT", "stdio")
+    monkeypatch.delenv("MM_MCP_BEARER_TOKEN", raising=False)
 
     with pytest.warns(UserWarning, match="python-dotenv is not installed"):
         load_settings()
@@ -237,6 +260,8 @@ def test_broken_dotenv_retry_after_fix(monkeypatch: pytest.MonkeyPatch) -> None:
             raise RuntimeError("something went wrong")
 
     monkeypatch.setitem(sys.modules, "dotenv", BrokenDotenv)
+    monkeypatch.setenv("MM_MCP_TRANSPORT", "stdio")
+    monkeypatch.delenv("MM_MCP_BEARER_TOKEN", raising=False)
 
     with pytest.warns(UserWarning, match="python-dotenv is installed but broken"):
         load_settings()
@@ -278,6 +303,8 @@ def test_bootstrap_only_attempted_once(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_dotenv = MagicMock()
     fake_dotenv.load_dotenv = counting_load_dotenv
     monkeypatch.setitem(sys.modules, "dotenv", fake_dotenv)
+    monkeypatch.setenv("MM_MCP_TRANSPORT", "stdio")
+    monkeypatch.delenv("MM_MCP_BEARER_TOKEN", raising=False)
 
     load_settings()
     assert call_count == 1

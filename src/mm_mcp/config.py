@@ -124,6 +124,15 @@ def _parse_moomoo_port(raw_value: str) -> int:
     return port
 
 
+def _validate_bearer_token(transport: str, bearer_token: str | None) -> None:
+    """Raise ValueError if transport requires a bearer token and none is set."""
+    if transport in ("sse", "streamable-http") and not bearer_token:
+        raise ValueError(
+            f"{ENV_BEARER_TOKEN} is required when transport is '{transport}'. "
+            "Set it in .env or the environment."
+        )
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if env is None:
         _bootstrap_dotenv()
@@ -171,6 +180,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     bearer_token = _empty_to_none(source.get(ENV_BEARER_TOKEN))
     public_base_url = _empty_to_none(source.get(ENV_PUBLIC_BASE_URL))
+
+    _validate_bearer_token(transport, bearer_token)
 
     return Settings(
         host=host,

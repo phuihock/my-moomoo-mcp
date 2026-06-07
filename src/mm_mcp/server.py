@@ -15,7 +15,7 @@ from starlette.routing import Route
 
 from mm_mcp.config import Settings, load_settings
 from mm_mcp.moomoo_service import MoomooService
-from mm_mcp.option_chain_store import get
+from mm_mcp.store import get
 from mm_mcp.tools import register_tools
 
 
@@ -121,19 +121,34 @@ def create_server(
 
     register_tools(app, resolved_service, resolved_settings)
 
-    # ── POC resource: retrieve stored option chain CSV ────────────
+    # ── Resource handlers (stored CSV results) ────────────────────
 
-    @app.resource(
-        "mm://option-chain/{result_id}",
-        name="Stored option chain CSV",
-        description="Retrieve a previously stored option chain result as CSV.",
-        mime_type="text/csv",
-    )
-    def get_stored_option_chain(result_id: str) -> str | None:
-        stored = get(result_id)
-        if stored is None:
-            return None
-        return stored.csv_text
+    def _make_resource_handler(prefix: str):
+        def handler(result_id: str) -> str:
+            stored = get(result_id, resource_prefix=prefix)
+            if stored is None:
+                raise ValueError(f"{prefix} result {result_id!r} not found or expired")
+            return stored.csv_text
+        handler.__name__ = f"get_stored_{prefix.replace('-', '_')}"
+        return handler
+
+    _RESOURCE_PREFIXES = [
+        "option-chain",
+        "historical-candles",
+        "positions",
+        "open-orders",
+        "order-fills",
+        "historical-orders",
+        "historical-fills",
+    ]
+
+    for prefix in _RESOURCE_PREFIXES:
+        app.resource(
+            f"mm://{prefix}/{{result_id}}",
+            name=f"Stored {prefix} CSV",
+            description=f"Retrieve a previously stored {prefix} result as CSV.",
+            mime_type="text/csv",
+        )(_make_resource_handler(prefix))
 
     # Keep reference for lifespan cleanup
     app._mm_mcp_settings = resolved_settings  # type: ignore[attr-defined]
