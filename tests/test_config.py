@@ -186,7 +186,7 @@ def test_load_settings_uses_dotenv_when_env_is_missing(monkeypatch: pytest.Monke
 
     settings = load_settings()
 
-    assert settings.server_name == "mm-mcp"
+    assert settings.server_name == "my-moomoo"
     fake_dotenv.load_dotenv.assert_called_once_with(override=False)
     assert config._DOTENV_BOOTSTRAP_ATTEMPTED is True
 
@@ -228,7 +228,7 @@ def test_missing_python_dotenv_does_not_break_startup(monkeypatch: pytest.Monkey
     with pytest.warns(UserWarning, match="python-dotenv is not installed"):
         settings = load_settings()
 
-    assert settings.server_name == "mm-mcp"
+    assert settings.server_name == "my-moomoo"
     # Guard must remain False after ImportError so a retry can succeed
     assert config._DOTENV_BOOTSTRAP_ATTEMPTED is False
 

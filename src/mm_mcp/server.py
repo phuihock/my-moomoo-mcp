@@ -21,7 +21,7 @@ from mm_mcp.tools import register_tools
 
 def _make_healthz_handler():
     async def healthz(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "service": "mm-mcp"})
+        return JSONResponse({"status": "ok", "service": "my-moomoo"})
 
     return healthz
 

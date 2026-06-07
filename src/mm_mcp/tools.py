@@ -1,4 +1,4 @@
-"""MCP tool definitions for the mm-mcp server.
+"""MCP tool definitions for the my-moomoo server.
 
 Each tool wraps a ``MoomooService`` method, normalises symbols where
 appropriate, and returns a standardised JSON response ``{ok, data, error}``.
