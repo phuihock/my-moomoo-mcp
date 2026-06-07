@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import logging.config
 from contextlib import asynccontextmanager
+from copy import deepcopy
+from types import MethodType
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -17,6 +21,8 @@ from mm_mcp.config import Settings, load_settings
 from mm_mcp.moomoo_service import MoomooService
 from mm_mcp.store import get
 from mm_mcp.tools import register_tools
+
+logger = logging.getLogger(__name__)
 
 
 def _make_healthz_handler():
@@ -225,9 +231,82 @@ def _apply_middleware(starlette_app: Starlette, app: FastMCP) -> Starlette:
     )
 
 
+def _warn_if_auth_disabled(settings: Settings) -> None:
+    if settings.transport not in {"sse", "streamable-http"}:
+        return
+    if settings.bearer_token:
+        return
+
+    logger.warning(
+        "%s transport is starting without MM_MCP_BEARER_TOKEN; unauthenticated access is allowed.",
+        settings.transport,
+    )
+
+
+def _build_log_config(settings: Settings) -> dict[str, Any]:
+    import uvicorn.config
+
+    log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config["root"] = {
+        "handlers": ["default"],
+        "level": settings.log_level,
+    }
+    log_config["loggers"]["mm_mcp"] = {
+        "handlers": ["default"],
+        "level": settings.log_level,
+        "propagate": False,
+    }
+    log_config["loggers"]["uvicorn"]["level"] = settings.log_level
+    log_config["loggers"]["uvicorn.error"]["level"] = settings.log_level
+    log_config["loggers"]["uvicorn.access"]["level"] = settings.log_level
+    return log_config
+
+
+def _configure_logging(settings: Settings) -> None:
+    logging.config.dictConfig(_build_log_config(settings))
+
+
+def _patch_http_logging(server: FastMCP, settings: Settings) -> None:
+    import uvicorn
+
+    log_config = _build_log_config(settings)
+
+    async def run_sse_async_with_logging(self: FastMCP, mount_path: str | None = None) -> None:
+        starlette_app = self.sse_app(mount_path)
+        config = uvicorn.Config(
+            starlette_app,
+            host=self.settings.host,
+            port=self.settings.port,
+            log_level=self.settings.log_level.lower(),
+            log_config=log_config,
+        )
+        await uvicorn.Server(config).serve()
+
+    async def run_streamable_http_async_with_logging(self: FastMCP) -> None:
+        starlette_app = self.streamable_http_app()
+        config = uvicorn.Config(
+            starlette_app,
+            host=self.settings.host,
+            port=self.settings.port,
+            log_level=self.settings.log_level.lower(),
+            log_config=log_config,
+        )
+        await uvicorn.Server(config).serve()
+
+    if settings.transport == "sse" and hasattr(server, "run_sse_async"):
+        server.run_sse_async = MethodType(run_sse_async_with_logging, server)  # type: ignore[method-assign]
+    elif settings.transport == "streamable-http" and hasattr(server, "run_streamable_http_async"):
+        server.run_streamable_http_async = MethodType(  # type: ignore[method-assign]
+            run_streamable_http_async_with_logging,
+            server,
+        )
+
+
 def run_server(settings: Settings | None = None) -> None:
     """Create the server, run it, and release owned resources."""
     resolved_settings = settings or load_settings()
+    _configure_logging(resolved_settings)
+    _warn_if_auth_disabled(resolved_settings)
     server = create_server(settings=resolved_settings)
 
     if resolved_settings.transport == "sse" and hasattr(server, "sse_app"):
@@ -236,6 +315,9 @@ def run_server(settings: Settings | None = None) -> None:
         server, "streamable_http_app"
     ):
         _build_streamable_http_app(server)
+
+    if resolved_settings.transport in {"sse", "streamable-http"}:
+        _patch_http_logging(server, resolved_settings)
 
     server.run(
         transport=resolved_settings.transport,

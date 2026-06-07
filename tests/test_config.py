@@ -201,18 +201,16 @@ def test_load_settings_explicit_env_bypasses_dotenv(monkeypatch: pytest.MonkeyPa
     bootstrap.assert_not_called()
 
 
-def test_load_settings_rejects_missing_bearer_token_for_sse() -> None:
-    with pytest.raises(ValueError, match="MM_MCP_BEARER_TOKEN is required when transport is 'sse'"):
-        load_settings({"MM_MCP_TRANSPORT": "sse"})
+def test_load_settings_allows_missing_bearer_token_for_sse() -> None:
+    settings = load_settings({"MM_MCP_TRANSPORT": "sse"})
+    assert settings.transport == "sse"
+    assert settings.bearer_token is None
 
 
-def test_load_settings_rejects_missing_bearer_token_for_streamable_http() -> None:
-    with pytest.raises(
-        ValueError,
-        match=("MM_MCP_BEARER_TOKEN is required when transport is "
-               "'streamable-http'"),
-    ):
-        load_settings({"MM_MCP_TRANSPORT": "streamable-http"})
+def test_load_settings_allows_missing_bearer_token_for_streamable_http() -> None:
+    settings = load_settings({"MM_MCP_TRANSPORT": "streamable-http"})
+    assert settings.transport == "streamable-http"
+    assert settings.bearer_token is None
 
 
 def test_load_settings_allows_missing_bearer_token_for_stdio() -> None:

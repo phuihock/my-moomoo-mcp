@@ -138,10 +138,102 @@ def test_run_server_invokes_server_run(monkeypatch) -> None:
         lambda: Settings(server_name="demo", transport="stdio", log_level="INFO"),
     )
     monkeypatch.setattr(server_module, "create_server", fake_create)
+    monkeypatch.setattr(server_module, "_configure_logging", lambda settings: None)
 
     server_module.run_server()
 
     assert fake_server.run_calls == [("stdio", "/")]
+
+
+def test_run_server_logs_warning_when_sse_auth_is_disabled(monkeypatch, caplog) -> None:
+    class FakeServer:
+        def run(self, *, transport: str, mount_path: str = "/") -> None:
+            return None
+
+    monkeypatch.setattr(server_module, "create_server", lambda settings=None, service=None: FakeServer())
+    monkeypatch.setattr(server_module, "_configure_logging", lambda settings: None)
+    caplog.set_level("WARNING", logger="mm_mcp.server")
+
+    server_module.run_server(
+        Settings(server_name="demo", transport="sse", log_level="INFO", bearer_token=None)
+    )
+
+    assert (
+        "sse transport is starting without MM_MCP_BEARER_TOKEN; unauthenticated access is allowed."
+        in caplog.text
+    )
+
+
+def test_run_server_logs_warning_when_streamable_http_auth_is_disabled(
+    monkeypatch, caplog
+) -> None:
+    class FakeServer:
+        def __init__(self) -> None:
+            self.streamable_http_app = object()
+
+        def run(self, *, transport: str, mount_path: str = "/") -> None:
+            return None
+
+    monkeypatch.setattr(server_module, "create_server", lambda settings=None, service=None: FakeServer())
+    monkeypatch.setattr(server_module, "_build_streamable_http_app", lambda server: server)
+    monkeypatch.setattr(server_module, "_configure_logging", lambda settings: None)
+    caplog.set_level("WARNING", logger="mm_mcp.server")
+
+    server_module.run_server(
+        Settings(
+            server_name="demo",
+            transport="streamable-http",
+            log_level="INFO",
+            bearer_token=None,
+        )
+    )
+
+    assert (
+        "streamable-http transport is starting without MM_MCP_BEARER_TOKEN; "
+        "unauthenticated access is allowed."
+    ) in caplog.text
+
+
+def test_run_server_does_not_log_warning_when_auth_is_configured(monkeypatch, caplog) -> None:
+    class FakeServer:
+        def __init__(self) -> None:
+            self.streamable_http_app = object()
+
+        def run(self, *, transport: str, mount_path: str = "/") -> None:
+            return None
+
+    monkeypatch.setattr(server_module, "create_server", lambda settings=None, service=None: FakeServer())
+    monkeypatch.setattr(server_module, "_build_streamable_http_app", lambda server: server)
+    monkeypatch.setattr(server_module, "_configure_logging", lambda settings: None)
+    caplog.set_level("WARNING", logger="mm_mcp.server")
+
+    server_module.run_server(
+        Settings(
+            server_name="demo",
+            transport="streamable-http",
+            log_level="INFO",
+            bearer_token="secret",
+        )
+    )
+
+    assert "MM_MCP_BEARER_TOKEN" not in caplog.text
+
+
+def test_build_log_config_uses_consistent_default_formatter() -> None:
+    config = server_module._build_log_config(
+        Settings(server_name="demo", transport="streamable-http", log_level="WARNING")
+    )
+
+    assert config["root"] == {"handlers": ["default"], "level": "WARNING"}
+    assert config["loggers"]["mm_mcp"] == {
+        "handlers": ["default"],
+        "level": "WARNING",
+        "propagate": False,
+    }
+    assert config["formatters"]["default"]["fmt"] == "%(levelprefix)s %(message)s"
+    assert config["loggers"]["uvicorn"]["level"] == "WARNING"
+    assert config["loggers"]["uvicorn.error"]["level"] == "WARNING"
+    assert config["loggers"]["uvicorn.access"]["level"] == "WARNING"
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -327,7 +419,12 @@ class TestCorsPatches:
         monkeypatch.setattr(
             server_module,
             "load_settings",
-            lambda: Settings(server_name="demo", transport="sse", log_level="INFO"),
+            lambda: Settings(
+                server_name="demo",
+                transport="sse",
+                log_level="INFO",
+                bearer_token="secret",
+            ),
         )
 
         server_module.run_server()
@@ -355,6 +452,7 @@ class TestCorsPatches:
                 server_name="demo",
                 transport="streamable-http",
                 log_level="INFO",
+                bearer_token="secret",
             ),
         )
 
