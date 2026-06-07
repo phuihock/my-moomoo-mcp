@@ -4,9 +4,67 @@ Minimal Python scaffold for a Moomoo MCP server.
 
 ## Principles
 
-- Simple is better than complex.
-- Readability counts.
-- Keep modules small, functions focused, and side effects contained.
+`mm-mcp` exposes Moomoo market data, US options, and US account/order read data
+as MCP tools.
+
+It is read-first: no order placement, cancellation, or modification. The goal is
+to make Moomoo data easier for AI agents by returning structured responses,
+stable error handling, and resource-backed CSV links for large payloads.
+
+## Comparison with the official Moomoo API skill
+
+The official Moomoo API skill is a broad SDK/script assistant. It covers direct
+Moomoo SDK usage, multi-market workflows, trading, crypto, option shorthand
+parsing, and OpenD setup.
+
+`mm-mcp` is narrower: a local MCP server that exposes Moomoo reads to AI agents.
+
+### Overall comparison
+
+| Dimension | `mm-mcp` | Official Moomoo API skill |
+|---|---|---|
+| Primary interface | MCP tools | SDK/scripts plus prompt guidance |
+| Scope | Moomoo reads: market data, US options, US account/order reads | Broad Moomoo workflows, including trading and multi-market SDK use |
+| Agent integration | Native MCP tool calls | Usually requires script orchestration or direct SDK steps |
+| Response contract | Consistent JSON envelope | Depends on script/SDK output |
+| Large payloads | MCP resource-backed CSV links | Usually returned into script output or caller-managed flow |
+| Safety default | Read-first; no order placement | Can support trading actions |
+| Deployment | Local service with `stdio`, SSE, or Streamable HTTP | Skill guidance; execution depends on user/client setup |
+| Best fit | Structured, efficient AI-agent reads with bounded context | Broad SDK education, direct Moomoo usage, trading, and operational setup |
+
+### What it solves
+
+- Turns Moomoo reads into MCP tool calls, such as `get_market_snapshot`,
+  `get_option_chain`, and `get_positions`, instead of shell commands or ad hoc
+  SDK scripts.
+- Returns a consistent JSON envelope, so clients can check `ok`, `data`, and
+  `error` without parsing raw stdout.
+- Keeps large option chains, historical candles, positions, orders, and fills out
+  of the agent's working context. Heavy responses are stored as MCP resources and
+  returned as links, so the model reads only the rows it needs instead of
+  exploding context with unnecessary data.
+- Works with MCP-native clients over `stdio`, SSE, or Streamable HTTP.
+- Centralizes server-side behavior—symbol normalization, SDK wrapping,
+  serialization, config validation, and CSV storage—in Python.
+- Supports safer local deployment with bearer-token auth for HTTP transports and
+  no order placement.
+- Gives the companion skill a clear contract for envelope checking, error
+  handling, summarization, and privacy discipline.
+
+### When to use each
+
+Use `mm-mcp` when you want a local MCP server for Moomoo market, US options, and
+US account/order reads.
+
+Use the official Moomoo API skill when you need direct SDK guidance, broader
+markets, trading actions, crypto, option shorthand parsing, or OpenD setup help.
+
+### Tradeoffs
+
+`mm-mcp` is stronger for structured MCP reads, predictable responses,
+resource-backed payloads, and safer defaults. It is weaker for broad market
+coverage, direct SDK education, trading, crypto, and natural-language option
+shorthand parsing.
 
 ## Setup
 
@@ -102,33 +160,6 @@ mm-mcp
 # or
 python -m mm_mcp
 ```
-
-## Client examples
-
-[`examples/client.py`](examples/client.py) shows how to call each tool with
-effective narrowing parameters to keep payloads manageable.
-
-```bash
-python -m examples.client
-```
-
-Highlights:
-- **Batch symbols** — `get_market_snapshot` and `get_stock_quote` accept
-  multiple symbols; limit to 10 per call.
-- **Control depth** — `get_order_book` defaults to 10 levels; use 5 for a
-  lighter response.
-- **Date ranges + ktype** — `get_historical_candles` is the heaviest endpoint.
-  Use `K_DAY`/`K_WEEK` for broad ranges, supply explicit `start`/`end`, and
-  cap with `limit`.
-- **Narrow option chains** — `get_option_chain` supports `option_type`,
-  `option_cond_type`, `start`/`end`, and a `filters` dict with
-  per-field min/max on implied volatility, delta, gamma, theta, vega, rho,
-  open interest, and volume.
-- **Scope account calls** — Use `trd_env='SIMULATE'` first, filter by
-  `symbol`, and always set `start`/`end` for historical queries.
-- **Parse with Python** — After receiving data, use a code tool or
-  `pandas.DataFrame` to extract only the fields you need rather than
-  asking the model to inspect the full payload.
 
 ## Test
 
