@@ -146,3 +146,5 @@ dmypy.json
 *.swo
 *~
 .DS_Store
+
+PLAN.md

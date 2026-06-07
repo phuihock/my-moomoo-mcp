@@ -1,8 +1,8 @@
 # mm-mcp
 
-Minimal Python scaffold for a Moomoo MCP server.
+MCP server for Moomoo data reads.
 
-## Principles
+## Project summary
 
 `mm-mcp` exposes Moomoo market data, US options, and US account/order read data
 as MCP tools.
@@ -101,7 +101,7 @@ MM_MCP_SERVER_NAME=my-server
 MM_MCP_LOG_LEVEL=DEBUG
 MM_MCP_MOOMOO_HOST=127.0.0.1
 MM_MCP_MOOMOO_PORT=11111
-MM_MCP_BEARER_TOKEN=my-token
+MM_MCP_BEARER_TOKEN=<replace-with-a-strong-random-token>
 ```
 
 SSE transport example:
